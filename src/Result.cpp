@@ -1,8 +1,51 @@
 #include "Result.h"
 #include "ResultRow.h"
 #include <algorithm>
+#include <stdexcept>
+#include <utility>
 
 namespace LazyOrm {
+
+Result::Result(Result &&other) : Result()
+{
+    swapState(other);
+}
+
+Result &Result::operator=(const Result &other)
+{
+    if (this != &other) {
+        Result replacement(other);
+        swapState(replacement);
+    }
+    return *this;
+}
+
+Result &Result::operator=(Result &&other)
+{
+    if (this != &other) {
+        Result replacement(std::move(other));
+        swapState(replacement);
+    }
+    return *this;
+}
+
+void Result::swapState(Result &other)
+{
+    Base::swap(other);
+    std::swap(mQueryState, other.mQueryState);
+    mErrorMessage.swap(other.mErrorMessage);
+    std::swap(mAffectedRows, other.mAffectedRows);
+    std::swap(mInsertId, other.mInsertId);
+    mColumnNamesPtr.swap(other.mColumnNamesPtr);
+}
+
+void Result::attachColumnNames(const ResultRow &row) const
+{
+    // A schema-less Result may contain self-describing standalone rows.
+    if (!mColumnNamesPtr->empty()) {
+        row.mColumnNamesPtr = mColumnNamesPtr;
+    }
+}
 
 std::string Result::errorMessage() const
 {
@@ -14,6 +57,7 @@ std::string Result::toString() const
     std::string retStr="[";
     bool first = true;
     for(const auto &value : *this){
+        attachColumnNames(value);
         if (!first) {
             retStr.append(",");
         }
@@ -29,6 +73,7 @@ std::string Result::toIndentedString() const
     std::string retStr="[";
     bool first = true;
     for(const auto &value : *this){
+        attachColumnNames(value);
         if (!first) {
             retStr.append(",");
         }
@@ -58,12 +103,16 @@ void Result::setAffectedRows(size_t affectedRows)
 
 void Result::setColumnNames(const std::vector<std::string> &columnNames)
 {
-    mColumnNamesPtr = std::make_shared<std::vector<std::string>>(columnNames);
+    setColumnNames(std::make_shared<std::vector<std::string>>(columnNames));
 }
 
 void Result::setColumnNames(std::shared_ptr<std::vector<std::string> > columnNamesPtr)
 {
+    if (!columnNamesPtr) {
+        throw std::invalid_argument("Result column names must not be null");
+    }
     mColumnNamesPtr = columnNamesPtr;
+    for (auto &row : *this) row.mColumnNamesPtr = mColumnNamesPtr;
 }
 
 std::vector<std::string> Result::columnNames() const{
@@ -91,7 +140,7 @@ void Result::setInsertId(unsigned long long insertId) {
 ResultRow Result::value(unsigned long long index)
 {
     if(index < Base::size()){
-        return Base::at(index);
+        return at(index);
     }
 
     ResultRow row;
@@ -99,93 +148,79 @@ ResultRow Result::value(unsigned long long index)
     return row;
 }
 
-// push_back rvalue
-inline void Result::push_back(ResultRow &&value) {
-    value.setColumnNamesPtr(mColumnNamesPtr);
+void Result::push_back(const ResultRow &value) {
+    ResultRow row(value);
+    attachColumnNames(row);
+    Base::push_back(std::move(row));
+}
+
+void Result::push_back(ResultRow &&value) {
+    // Attach only after vector growth succeeds, leaving the argument's schema
+    // untouched if insertion fails.
     Base::push_back(std::move(value));
+    attachColumnNames(Base::back());
 }
 
-inline std::vector<ResultRow>::iterator
-Result::insert(const_iterator position, ResultRow &&value) {
-    value.setColumnNamesPtr(mColumnNamesPtr);
-    return Base::insert(position, std::move(value));
-}
-
-template<typename InputIt>
 std::vector<ResultRow>::iterator
-Result::insert(const_iterator position, InputIt first, InputIt last) {
-    std::vector<ResultRow> temp(first, last);
-    for (auto &v : temp) {
-        v.setColumnNamesPtr(mColumnNamesPtr);
-    }
-    return Base::insert(position, temp.begin(), temp.end());
+Result::insert(const_iterator position, ResultRow &&value) {
+    auto inserted = Base::insert(position, std::move(value));
+    attachColumnNames(*inserted);
+    return inserted;
 }
 
-inline std::vector<ResultRow>::iterator
+std::vector<ResultRow>::iterator
+Result::insert(const_iterator position, const ResultRow &value) {
+    ResultRow row(value);
+    attachColumnNames(row);
+    return Base::insert(position, std::move(row));
+}
+
+std::vector<ResultRow>::iterator
+Result::insert(const_iterator position, size_t count, const ResultRow &value) {
+    ResultRow row(value);
+    attachColumnNames(row);
+    return Base::insert(position, count, row);
+}
+
+void Result::assign(size_t count, const ResultRow &value) {
+    ResultRow row(value);
+    attachColumnNames(row);
+    Base::assign(count, row);
+}
+
+std::vector<ResultRow>::iterator
 Result::insert(const_iterator position, std::initializer_list<ResultRow> ilist) {
-    std::vector<ResultRow> temp(ilist);
-    for (auto &v : temp) {
-        v.setColumnNamesPtr(mColumnNamesPtr);
-    }
-    return Base::insert(position, temp.begin(), temp.end());
+    return insert(position, ilist.begin(), ilist.end());
 }
 
-template<typename InputIt>
-void Result::assign(InputIt first, InputIt last) {
-    std::vector<ResultRow> temp(first, last);
-    for (auto &v : temp) {
-        v.setColumnNamesPtr(mColumnNamesPtr);
-    }
-    Base::assign(temp.begin(), temp.end());
-}
-
-inline void Result::assign(std::initializer_list<ResultRow> ilist) {
-    std::vector<ResultRow> temp(ilist);
-    for (auto &v : temp) {
-        v.setColumnNamesPtr(mColumnNamesPtr);
-    }
-    Base::assign(temp.begin(), temp.end());
+void Result::assign(std::initializer_list<ResultRow> ilist) {
+    assign(ilist.begin(), ilist.end());
 }
 
 const ResultRow &Result::operator[](size_t index) const {
     const Base* basePtr = this;
-    auto &row = const_cast<ResultRow&>((*basePtr)[index]);
-    row.setColumnNamesPtr(mColumnNamesPtr);
+    const auto &row = (*basePtr)[index];
+    attachColumnNames(row);
     return row;
 }
 
 ResultRow &Result::at(size_t index) {
     auto &row = Base::at(index);
-    row.setColumnNamesPtr(mColumnNamesPtr);
+    attachColumnNames(row);
     return row;
 }
 
 const ResultRow &Result::at(size_t index) const {
-    auto &row = const_cast<ResultRow&>(Base::at(index));
-    row.setColumnNamesPtr(mColumnNamesPtr);
+    const auto &row = Base::at(index);
+    attachColumnNames(row);
     return row;
 }
 
 ResultRow &Result::operator[](size_t index) {
     Base* basePtr = this;
     auto &row = (*basePtr)[index];
-    row.setColumnNamesPtr(mColumnNamesPtr);
+    attachColumnNames(row);
     return row;
-}
-
-template<class... Args>
-ResultRow& Result::emplace_back(Args&&... args) {
-    ResultRow row(std::forward<Args>(args)...);
-    row.setColumnNamesPtr(mColumnNamesPtr);
-    return Base::emplace_back(std::move(row));
-}
-
-template<class... Args>
-std::vector<ResultRow>::iterator
-Result::emplace(const_iterator position, Args&&... args) {
-    ResultRow row(std::forward<Args>(args)...);
-    row.setColumnNamesPtr(mColumnNamesPtr);
-    return Base::emplace(position, std::move(row));
 }
 
 QueryState Result::queryState() const

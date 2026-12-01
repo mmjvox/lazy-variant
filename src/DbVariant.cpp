@@ -7,6 +7,7 @@
 #include <cmath>
 #include <algorithm>
 #include <utility>
+#include <limits>
 
 LazyOrm::DbListType::DbListType(std::vector<DbVariant> values)
     : mValues(std::move(values))
@@ -294,7 +295,8 @@ long double LazyOrm::DbVariant::toSignedFloatingPoint() const
 
 bool LazyOrm::DbVariant::can_Float_Fit_Int(long double value) const
 {
-    if (value >= LLONG_MIN && value <= LLONG_MAX) {
+    const auto bound = std::ldexp(1.0L, std::numeric_limits<long long>::digits);
+    if (value >= -bound && value < bound) {
         return true;
     }
     return false;
@@ -302,7 +304,8 @@ bool LazyOrm::DbVariant::can_Float_Fit_Int(long double value) const
 
 bool LazyOrm::DbVariant::can_Float_Fit_UInt(long double value) const
 {
-    if (value >= 0 && value <= ULLONG_MAX) {
+    const auto bound = std::ldexp(1.0L, std::numeric_limits<unsigned long long>::digits);
+    if (value >= 0 && value < bound) {
         return true;
     }
     return false;
@@ -333,10 +336,12 @@ std::string LazyOrm::DbVariant::toFixedString(const std::string &str) const
 
 long long LazyOrm::DbVariant::safeStringToLL(std::string value) const
 {
-    long long converted;
+    long long converted = 0;
     try{
         std::istringstream iss(value);
-        iss >> converted;
+        if (!(iss >> converted)) {
+            return 0;
+        }
         // Convert the long double back to string
         std::ostringstream oss;
         oss.precision(value.size());  // Set the precision to the size of the original string
@@ -358,10 +363,12 @@ long long LazyOrm::DbVariant::safeStringToLL(std::string value) const
 
 unsigned long long LazyOrm::DbVariant::safeStringToULL(std::string value) const
 {
-    unsigned long long converted;
+    unsigned long long converted = 0;
     try{
         std::istringstream iss(value);
-        iss >> converted;
+        if (!(iss >> converted)) {
+            return 0;
+        }
         // Convert the long double back to string
         std::ostringstream oss;
         oss.precision(value.size());  // Set the precision to the size of the original string
@@ -383,10 +390,12 @@ unsigned long long LazyOrm::DbVariant::safeStringToULL(std::string value) const
 
 long double LazyOrm::DbVariant::safeStringToLD(std::string value) const
 {
-    long double converted;
+    long double converted = 0;
     try{
         std::istringstream iss(value);
-        iss >> converted;
+        if (!(iss >> converted)) {
+            return 0;
+        }
         // Convert the long double back to string
         std::ostringstream oss;
         oss.precision(value.size());  // Set the precision to the size of the original string
@@ -572,7 +581,7 @@ std::string LazyOrm::DbVariant::toLowerString() const
     std::string lower = toString();
     for(auto& ch : lower)
     {
-        ch=std::tolower(ch);
+        ch=std::tolower(static_cast<unsigned char>(ch));
     }
     return lower;
 }
@@ -582,7 +591,7 @@ std::string LazyOrm::DbVariant::toUpperString() const
     std::string upper = toString();
     for(auto& ch : upper)
     {
-        ch=std::toupper(ch);
+        ch=std::toupper(static_cast<unsigned char>(ch));
     }
     return upper;
 }
@@ -829,9 +838,11 @@ LazyOrm::DbVariant LazyOrm::DbVariant::alterStringToBestMatchType()
         if constexpr (std::is_same_v<T, std::string>) {
             try {
                 // long double converted = std::stold(value);
-                long double converted;
+                long double converted = 0;
                 std::istringstream iss(value);
-                iss >> converted;
+                if (!(iss >> converted)) {
+                    return;
+                }
 
                 // Convert the long double back to string
                 std::ostringstream oss;
@@ -864,9 +875,15 @@ LazyOrm::DbVariant LazyOrm::DbVariant::alterStringToNumber()
         using T = std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T, std::string>) {
             try {
-                long double converted;
+                long double converted = 0;
                 std::istringstream iss(value);
-                iss >> converted;
+                if (!(iss >> converted)) {
+                    return;
+                }
+                iss >> std::ws;
+                if (!iss.eof()) {
+                    return;
+                }
                 *this = converted;
             }
             catch (const std::exception&) {}

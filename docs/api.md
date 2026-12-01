@@ -236,7 +236,7 @@ ids.toString(); // [no'](1,2,3)
 `ResultRow` represents a single result row.
 
 ```cpp
-class ResultRow : public std::unordered_map<std::string, DbVariant>
+class ResultRow : public std::unordered_map<uint, DbVariant>
 ```
 
 ### Serialization
@@ -273,7 +273,10 @@ row["age"].toLongLong();
 row.at(0);
 ```
 
-Important: `ResultRow` inherits from `std::unordered_map`, so index-based access depends on unordered-map iteration order. Do not rely on it for stable column ordering unless you control insertion and runtime behavior very carefully.
+Numeric access uses stored column keys, independently of unordered-map iteration
+order. A missing numeric cell returns a monostate. Named `value()` returns its
+fallback if the column name or its cell is missing. Serialization still visits
+cells in unordered-map iteration order.
 
 ### Insert/update
 
@@ -282,6 +285,9 @@ void insert(const std::string key, const DbVariant dbVariant);
 ```
 
 This uses `insert_or_assign`, so inserting an existing key updates the value.
+New column names are published only after cell insertion succeeds. Null schema
+pointers passed to `setColumnNamesPtr()` throw `std::invalid_argument` without
+modifying the row. Moves retain usable shared schema ownership in the source.
 
 ## Result
 
@@ -290,6 +296,19 @@ This uses `insert_or_assign`, so inserting an existing key updates the value.
 ```cpp
 class Result : public std::vector<ResultRow>
 ```
+
+All constructors initialize query state to `UndefinedQuery`, affected rows and
+insert ID to zero, and error text to empty. Status and error text remain separate
+caller-managed fields; neither setter clears rows or changes the other field.
+`clear()` clears rows only. Assign `Result{}` to reset all state. Copy assignment
+commits complete copied state or leaves the destination unchanged. Moves reset
+the source result to its default state, and self-assignment preserves state.
+
+`setColumnNames()` reattaches the schema to existing rows. Its shared-pointer
+overload rejects null with `std::invalid_argument` before modifying state. The
+pointer overload intentionally shares mutable names; the vector overload copies
+them. Rows own their schema through shared pointers and can outlive their result.
+A result without a schema retains self-describing rows' names on insertion.
 
 ### Serialization
 
