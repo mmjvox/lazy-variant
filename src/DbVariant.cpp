@@ -973,7 +973,7 @@ bool LazyOrm::DbVariant::operator==(std::string str)
 
 bool LazyOrm::DbVariant::operator==(unsigned long long ull)
 {
-    return toUnsignedInteger() == ull;
+    return toULongLong() == ull;
 }
 
 bool LazyOrm::DbVariant::operator==(long long ll)
