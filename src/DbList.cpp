@@ -5,7 +5,7 @@ namespace LazyOrm {
 
 DbList::DbList()
 {
-
+    emplace<DbListType>();
 }
 
 DbList::DbList(std::initializer_list<DbVariant> input)

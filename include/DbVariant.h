@@ -13,7 +13,7 @@
 
 namespace LazyOrm {
 
-enum Filters
+enum Filters : int
 {
     None = -10,
     ORDERBY=1,
@@ -105,7 +105,8 @@ private:
     unsigned long long safeStringToULL(std::string value) const;
     long double safeStringToLD(std::string value) const;
     bool isScientific(const std::string &value) const;
-    bool isScientific(const double &value) const;
+    bool isScientific(const long double &value) const;
+    template<class T> bool parseExact(const std::string &value, T &converted) const;
     std::string escapeSingleQuotes(const std::string& in) const;
 
 
@@ -152,6 +153,7 @@ public:
 
     bool operator==(std::monostate);
     bool operator==(std::string);
+    bool operator==(const char *text);
     bool operator==(unsigned long long);
     bool operator==(long long);
     bool operator==(long double);

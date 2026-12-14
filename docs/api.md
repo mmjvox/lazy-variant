@@ -30,7 +30,9 @@ class DbVariant : public std::variant<
     UnsignedIntegerVariant,
     SignedIntegerVariant,
     SignedFloatingPointVariant,
-    bool
+    bool,
+    BlobType,
+    DbListType
 >
 ```
 
@@ -97,9 +99,14 @@ uint
 int
 float
 boolean
+blob
+list
 ```
 
 For `std::monostate`, it returns an empty string.
+`toString()` also returns empty for monostate. `setQuote()` renders monostate
+and the legacy string sentinel `"NULL"` as SQL NULL. Blobs use their bytes
+without sentinel interpretation. `toBlob()` and `toList()` return owned copies.
 
 ### Conversion methods
 
@@ -123,19 +130,25 @@ value.toLongDouble();  // 42.0
 value.toBool();        // true
 ```
 
+Numeric conversion failures return zero. Allocation errors propagate. Integer
+getters reject nonfinite or out-of-range values. Floating inputs truncate
+toward zero within range. Numeric strings must pass a spelling and precision
+check. Integer formatting preserves all digits. Boolean conversion tests
+positivity for numbers and nonemptiness for strings, lists and blobs.
+
 ### String helpers
 
 ```cpp
 std::string toLowerString() const;
 std::string toUpperString() const;
 bool empty();
-const size_t lenght() const;
+const size_t length() const;
 bool contains(std::string substr) const;
 bool startsWith(std::string prefix, bool caseSensitive = true) const;
 std::string trim() const;
 ```
 
-Note: the method name is currently spelled `lenght()`, not `length()`.
+`startsWith(prefix, false)` folds both strings to lower case.
 
 ### SQL-fragment helpers
 
@@ -175,6 +188,7 @@ auto converted = value.alterStringToBestMatchType();
 ```cpp
 bool operator==(std::monostate);
 bool operator==(std::string);
+bool operator==(const char *);
 bool operator==(unsigned long long);
 bool operator==(long long);
 bool operator==(long double);
@@ -205,7 +219,8 @@ LazyOrm::DbVariant::as("users.name", "user_name");
 
 ## DbList
 
-`DbList` is a small helper that stores a SQL-style list representation inside a `DbVariant`.
+`DbList` stores a typed list, initially empty. Keep the `toList()` copy alive
+while using its iterators or references returned by `at()`.
 
 ```cpp
 class DbList : public DbVariant
@@ -288,6 +303,11 @@ This uses `insert_or_assign`, so inserting an existing key updates the value.
 New column names are published only after cell insertion succeeds. Null schema
 pointers passed to `setColumnNamesPtr()` throw `std::invalid_argument` without
 modifying the row. Moves retain usable shared schema ownership in the source.
+Copy assignment replaces the complete row after copying succeeds. Swapping
+rows also swaps schemas. Named insertion throws `std::invalid_argument` if the
+next index already contains an unnamed cell. Serialization requires names for
+every stored key and throws `std::out_of_range` for missing names. Monostate
+renders as `null`.
 
 ## Result
 
@@ -309,6 +329,10 @@ overload rejects null with `std::invalid_argument` before modifying state. The
 pointer overload intentionally shares mutable names; the vector overload copies
 them. Rows own their schema through shared pointers and can outlive their result.
 A result without a schema retains self-describing rows' names on insertion.
+Explicit empty schemas are shared too. Growth by `resize()` attaches the schema
+to new rows. Swapping results exchanges rows and metadata. Replacing a row via
+a reference replaces its schema until `setColumnNames()` is called again.
+Reading a result never reattaches names. Row references follow vector rules.
 
 ### Serialization
 

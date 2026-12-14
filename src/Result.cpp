@@ -8,14 +8,14 @@ namespace LazyOrm {
 
 Result::Result(Result &&other) : Result()
 {
-    swapState(other);
+    swap(other);
 }
 
 Result &Result::operator=(const Result &other)
 {
     if (this != &other) {
         Result replacement(other);
-        swapState(replacement);
+        swap(replacement);
     }
     return *this;
 }
@@ -24,12 +24,12 @@ Result &Result::operator=(Result &&other)
 {
     if (this != &other) {
         Result replacement(std::move(other));
-        swapState(replacement);
+        swap(replacement);
     }
     return *this;
 }
 
-void Result::swapState(Result &other)
+void Result::swap(Result &other) noexcept
 {
     Base::swap(other);
     std::swap(mQueryState, other.mQueryState);
@@ -37,12 +37,27 @@ void Result::swapState(Result &other)
     std::swap(mAffectedRows, other.mAffectedRows);
     std::swap(mInsertId, other.mInsertId);
     mColumnNamesPtr.swap(other.mColumnNamesPtr);
+    std::swap(mHasSchema, other.mHasSchema);
 }
 
-void Result::attachColumnNames(const ResultRow &row) const
+void Result::resize(size_t count)
+{
+    const auto oldSize = size();
+    Base::resize(count);
+    for (auto i = oldSize; i < count; ++i) attachColumnNames(Base::operator[](i));
+}
+
+void Result::resize(size_t count, const ResultRow &row)
+{
+    const auto oldSize = size();
+    Base::resize(count, row);
+    for (auto i = oldSize; i < count; ++i) attachColumnNames(Base::operator[](i));
+}
+
+void Result::attachColumnNames(ResultRow &row) const
 {
     // A schema-less Result may contain self-describing standalone rows.
-    if (!mColumnNamesPtr->empty()) {
+    if (mHasSchema) {
         row.mColumnNamesPtr = mColumnNamesPtr;
     }
 }
@@ -57,7 +72,6 @@ std::string Result::toString() const
     std::string retStr="[";
     bool first = true;
     for(const auto &value : *this){
-        attachColumnNames(value);
         if (!first) {
             retStr.append(",");
         }
@@ -73,7 +87,6 @@ std::string Result::toIndentedString() const
     std::string retStr="[";
     bool first = true;
     for(const auto &value : *this){
-        attachColumnNames(value);
         if (!first) {
             retStr.append(",");
         }
@@ -112,6 +125,7 @@ void Result::setColumnNames(std::shared_ptr<std::vector<std::string> > columnNam
         throw std::invalid_argument("Result column names must not be null");
     }
     mColumnNamesPtr = columnNamesPtr;
+    mHasSchema = true;
     for (auto &row : *this) row.mColumnNamesPtr = mColumnNamesPtr;
 }
 
@@ -144,7 +158,7 @@ ResultRow Result::value(unsigned long long index)
     }
 
     ResultRow row;
-    row.setColumnNamesPtr(mColumnNamesPtr);
+    attachColumnNames(row);
     return row;
 }
 
@@ -185,7 +199,8 @@ Result::insert(const_iterator position, size_t count, const ResultRow &value) {
 void Result::assign(size_t count, const ResultRow &value) {
     ResultRow row(value);
     attachColumnNames(row);
-    Base::assign(count, row);
+    Base replacement(count, row);
+    Base::swap(replacement);
 }
 
 std::vector<ResultRow>::iterator
@@ -198,29 +213,19 @@ void Result::assign(std::initializer_list<ResultRow> ilist) {
 }
 
 const ResultRow &Result::operator[](size_t index) const {
-    const Base* basePtr = this;
-    const auto &row = (*basePtr)[index];
-    attachColumnNames(row);
-    return row;
+    return Base::operator[](index);
 }
 
 ResultRow &Result::at(size_t index) {
-    auto &row = Base::at(index);
-    attachColumnNames(row);
-    return row;
+    return Base::at(index);
 }
 
 const ResultRow &Result::at(size_t index) const {
-    const auto &row = Base::at(index);
-    attachColumnNames(row);
-    return row;
+    return Base::at(index);
 }
 
 ResultRow &Result::operator[](size_t index) {
-    Base* basePtr = this;
-    auto &row = (*basePtr)[index];
-    attachColumnNames(row);
-    return row;
+    return Base::operator[](index);
 }
 
 QueryState Result::queryState() const

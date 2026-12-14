@@ -6,12 +6,27 @@
 
 namespace LazyOrm {
 
-ResultRow::ResultRow(ResultRow &&other)
+void ResultRow::swap(ResultRow &other) noexcept
+{
+    Base::swap(other);
+    mColumnNamesPtr.swap(other.mColumnNamesPtr);
+}
+
+ResultRow &ResultRow::operator=(const ResultRow &other)
+{
+    if (this != &other) {
+        ResultRow replacement(other);
+        swap(replacement);
+    }
+    return *this;
+}
+
+ResultRow::ResultRow(ResultRow &&other) noexcept
     : Base(std::move(other)), mColumnNamesPtr(other.mColumnNamesPtr)
 {
 }
 
-ResultRow &ResultRow::operator=(ResultRow &&other)
+ResultRow &ResultRow::operator=(ResultRow &&other) noexcept
 {
     if (this != &other) {
         Base::operator=(std::move(other));
@@ -34,8 +49,9 @@ std::string ResultRow::toString() const
         const auto &keyStr = mColumnNamesPtr->at(key);
         retStr.append("\""+keyStr+"\"");
         retStr.append(":");
-        // value.alterStringToBestMatchType();
-        if(value.typeName()=="string"){
+        if(value.typeName().empty()){
+            retStr.append("null");
+        } else if(value.typeName()=="string"){
             retStr.append("\""+value.toString()+"\"");
         } else {
             retStr.append(value.toString());
@@ -59,8 +75,9 @@ std::string ResultRow::toIndentedString() const
         const auto &keyStr = mColumnNamesPtr->at(key);
         retStr.append("\n   \""+keyStr+"\"");
         retStr.append(":");
-        // value.alterStringToBestMatchType();
-        if(value.typeName()=="string"){
+        if(value.typeName().empty()){
+            retStr.append("null");
+        } else if(value.typeName()=="string"){
             retStr.append("\""+value.toString()+"\"");
         } else {
             retStr.append(value.toString());
@@ -73,29 +90,32 @@ std::string ResultRow::toIndentedString() const
 LazyOrm::DbVariant ResultRow::value(const std::string key, const DbVariant dbVariant) const
 {
     const auto &index = findColumnIndex(key);
-    if(index<0){
+    if(index == mColumnNamesPtr->size() || index > std::numeric_limits<uint>::max()){
         return dbVariant;
     }
     const auto entry = Base::find(static_cast<uint>(index));
     return entry == Base::end() ? dbVariant : entry->second;
 }
 
-void ResultRow::insert(const std::string key, const DbVariant dbVariant)
+void ResultRow::insert(const std::string key, DbVariant dbVariant)
 {
     const auto &index = findColumnIndex(key);
-    if(index >= 0){
-        insert_or_assign(static_cast<uint>(index), dbVariant);
+    if(index > std::numeric_limits<uint>::max()){
+        throw std::length_error("ResultRow column index exceeds storage range");
+    }
+    if(index < mColumnNamesPtr->size()){
+        insert_or_assign(static_cast<uint>(index), std::move(dbVariant));
         return;
     }
     const auto newIndex = mColumnNamesPtr->size();
-    if (newIndex > std::numeric_limits<uint>::max()) {
-        throw std::length_error("ResultRow column index exceeds storage range");
+    if (Base::contains(static_cast<uint>(newIndex))) {
+        throw std::invalid_argument("New column would overwrite an unnamed cell");
     }
     // Allocate the extended schema before inserting a cell. Publishing the new
     // name only after insertion succeeds avoids partially modified shared names.
     auto names = *mColumnNamesPtr;
     names.push_back(key);
-    insert_or_assign(static_cast<uint>(newIndex), dbVariant);
+    insert_or_assign(static_cast<uint>(newIndex), std::move(dbVariant));
     mColumnNamesPtr->swap(names);
 }
 
@@ -126,12 +146,9 @@ void ResultRow::setColumnNamesPtr(std::shared_ptr<std::vector<std::string> > new
     mColumnNamesPtr = newColumnNamesPtr;
 }
 
-const int ResultRow::findColumnIndex(const std::string &name) const
+size_t ResultRow::findColumnIndex(const std::string &name) const
 {
     const auto it= std::find(mColumnNamesPtr->begin(), mColumnNamesPtr->end(), name);
-    if (it == mColumnNamesPtr->end()) {
-        return -1;
-    }
     return std::distance(mColumnNamesPtr->begin(), it);
 
 }

@@ -11,7 +11,7 @@
 
 namespace LazyOrm {
 
-enum QueryState{
+enum QueryState : unsigned int {
     UndefinedQuery,
     QuerySuccess,
     QueryFailed,
@@ -31,8 +31,8 @@ private:
     unsigned long long mInsertId=0;
     std::shared_ptr<std::vector<std::string>> mColumnNamesPtr = std::make_shared<std::vector<std::string>>();
     const int findColumnIndex(const std::string &name) const;
-    void attachColumnNames(const ResultRow &row) const;
-    void swapState(Result &other);
+    bool mHasSchema = false;
+    void attachColumnNames(ResultRow &row) const;
 
 public:
     using std::vector<ResultRow>::vector;
@@ -44,6 +44,10 @@ public:
     Result &operator=(const Result &other);
     Result(Result &&other);
     Result &operator=(Result &&other);
+    using Base::swap;
+    void swap(Result &other) noexcept;
+    void resize(size_t count);
+    void resize(size_t count, const ResultRow &row);
 
     std::string toString() const;
     std::string toIndentedString() const;
@@ -114,7 +118,7 @@ void Result::assign(InputIt first, InputIt last)
 {
     std::vector<ResultRow> rows(first, last);
     for (auto &row : rows) attachColumnNames(row);
-    Base::assign(rows.begin(), rows.end());
+    Base::swap(rows);
 }
 
 template<class... Args>

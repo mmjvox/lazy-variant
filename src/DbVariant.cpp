@@ -73,7 +73,7 @@ bool LazyOrm::DbListType::operator==(const DbListType &other) const
 LazyOrm::DbVariant &LazyOrm::DbVariant::set(DbVariant newVariant)
 {
     if(*this!=newVariant){
-        *this = newVariant;
+        *this = std::move(newVariant);
     }
     return *this;
 }
@@ -86,10 +86,10 @@ std::string LazyOrm::DbVariant::toString() const
             return arg;
         }
         else if constexpr (std::is_same_v<T, UnsignedIntegerVariant>) {
-            return toFixedString(toUnsignedInteger());
+            return std::to_string(toUnsignedInteger());
         }
         else if constexpr (std::is_same_v<T, SignedIntegerVariant>) {
-                return  toFixedString(toSignedInteger());
+                return std::to_string(toSignedInteger());
         }
         else if constexpr (std::is_same_v<T, SignedFloatingPointVariant>) {
                 return  toFixedString(toSignedFloatingPoint());
@@ -111,7 +111,9 @@ std::string LazyOrm::DbVariant::toString() const
                 if (i != 0) {
                     result.append(",");
                 }
-                result.append(arg.at(i).typeName() == "string" ? arg.at(i).setQuote() : arg.at(i).toString());
+                const auto &item = arg.at(i);
+                result.append(item.typeName().empty() || item.typeName() == "string" || item.isBlob()
+                    ? item.setQuote() : item.toString());
             }
             return result.append(")");
         }
@@ -315,15 +317,16 @@ std::string LazyOrm::DbVariant::toFixedString(long double value) const
 {
     if(isScientific(value)){
         std::ostringstream oss;
+        oss.exceptions(std::ios::badbit | std::ios::failbit);
         oss << std::scientific << value;
-        return toFixedString(oss.str());
+        return oss.str();
     }
     return toFixedString(std::to_string(value));
 }
 
 std::string LazyOrm::DbVariant::toFixedString(const std::string &str) const
 {
-    if(str.find('.') == std::string::npos){
+    if(str.find('.') == std::string::npos || isScientific(str)){
         return str;
     }
     auto fixingStr = str;
@@ -334,85 +337,36 @@ std::string LazyOrm::DbVariant::toFixedString(const std::string &str) const
     return fixingStr;
 }
 
+template<class T>
+bool LazyOrm::DbVariant::parseExact(const std::string &value, T &converted) const
+{
+    std::istringstream input(value);
+    input.exceptions(std::ios::badbit);
+    if (!(input >> converted)) return false;
+    // Preserve the existing spelling/precision check, including 42.00 -> 42.
+    std::ostringstream output;
+    output.exceptions(std::ios::badbit | std::ios::failbit);
+    output.precision(value.size());
+    output << (isScientific(value) ? std::scientific : std::fixed) << converted;
+    return toFixedString(value) == toFixedString(output.str());
+}
+
 long long LazyOrm::DbVariant::safeStringToLL(std::string value) const
 {
     long long converted = 0;
-    try{
-        std::istringstream iss(value);
-        if (!(iss >> converted)) {
-            return 0;
-        }
-        // Convert the long double back to string
-        std::ostringstream oss;
-        oss.precision(value.size());  // Set the precision to the size of the original string
-        if (isScientific(value)) {
-            oss << std::scientific << converted;
-        } else {
-            oss << std::fixed << converted;
-        }
-        std::string value2 = oss.str();
-        // check after and befor is same
-        if(toFixedString(value) == toFixedString(value2)){
-            return converted;
-        }
-    } catch(...){
-        return 0;
-    }
-    return 0;
+    return parseExact(value, converted) ? converted : 0;
 }
 
 unsigned long long LazyOrm::DbVariant::safeStringToULL(std::string value) const
 {
     unsigned long long converted = 0;
-    try{
-        std::istringstream iss(value);
-        if (!(iss >> converted)) {
-            return 0;
-        }
-        // Convert the long double back to string
-        std::ostringstream oss;
-        oss.precision(value.size());  // Set the precision to the size of the original string
-        if (isScientific(value)) {
-            oss << std::scientific << converted;
-        } else {
-            oss << std::fixed << converted;
-        }
-        std::string value2 = oss.str();
-        // check after and befor is same
-        if(toFixedString(value) == toFixedString(value2)){
-            return converted;
-        }
-    } catch(...){
-        return 0;
-    }
-    return 0;
+    return parseExact(value, converted) ? converted : 0;
 }
 
 long double LazyOrm::DbVariant::safeStringToLD(std::string value) const
 {
     long double converted = 0;
-    try{
-        std::istringstream iss(value);
-        if (!(iss >> converted)) {
-            return 0;
-        }
-        // Convert the long double back to string
-        std::ostringstream oss;
-        oss.precision(value.size());  // Set the precision to the size of the original string
-        if (isScientific(value)) {
-            oss << std::scientific << converted;
-        } else {
-            oss << std::fixed << converted;
-        }
-        std::string value2 = oss.str();
-        // check after and befor is same
-        if(toFixedString(value) == toFixedString(value2)){
-            return converted;
-        }
-    } catch(...){
-        return 0;
-    }
-    return 0;
+    return parseExact(value, converted) ? converted : 0;
 }
 
 long double LazyOrm::DbVariant::toLongDouble() const
@@ -622,7 +576,7 @@ bool LazyOrm::DbVariant::empty()
 
 const size_t LazyOrm::DbVariant::length() const
 {
-    return std::visit([=](auto&& arg) -> size_t {
+    return std::visit([this](auto&& arg) -> size_t {
 
         using T = std::decay_t<decltype(arg)>;
 
@@ -654,6 +608,9 @@ bool LazyOrm::DbVariant::contains(std::string substr) const
 
 bool LazyOrm::DbVariant::startsWith(std::string prefix, bool caseSensitive) const
 {
+    if (!caseSensitive) {
+        for (char &ch : prefix) ch = std::tolower(static_cast<unsigned char>(ch));
+    }
 #if __cplusplus >= 202002L
     return caseSensitive? toString().starts_with(prefix) : toLowerString().starts_with(prefix);
 #else
@@ -675,7 +632,9 @@ std::string LazyOrm::DbVariant::trim() const {
 
 std::string LazyOrm::DbVariant::setQuote() const
 {
+    if (std::holds_alternative<std::monostate>(*this)) return "NULL";
     std::string strVal = toString();
+    if (isBlob()) return "'" + escapeSingleQuotes(strVal) + "'";
     if(toLowerString()=="true")
     {
         return strVal;
@@ -833,63 +792,25 @@ bool LazyOrm::DbVariant::isNumeric() const
 
 LazyOrm::DbVariant LazyOrm::DbVariant::alterStringToBestMatchType()
 {
-    std::visit([this](auto&& value) {
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, std::string>) {
-            try {
-                // long double converted = std::stold(value);
-                long double converted = 0;
-                std::istringstream iss(value);
-                if (!(iss >> converted)) {
-                    return;
-                }
-
-                // Convert the long double back to string
-                std::ostringstream oss;
-                oss.precision(value.size());  // Set the precision to the size of the original string
-                if (isScientific(value)) {
-                    oss << std::scientific << converted;
-                } else {
-                    oss << std::fixed << converted;
-                }
-
-                std::string value2 = oss.str();
-
-                if(toFixedString(value) != toFixedString(value2)){
-                    throw "parsing with precision loss";
-                }
-
-                *this = converted;
-            }
-            catch (const std::exception&) {}
-            catch (...) {}
-        }
-    }, *this);
+    if (const auto *value = std::get_if<std::string>(this)) {
+        long double converted = 0;
+        if (parseExact(*value, converted)) *this = converted;
+    }
 
     return *this;
 }
 
 LazyOrm::DbVariant LazyOrm::DbVariant::alterStringToNumber()
 {
-    std::visit([this](auto&& value) {
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, std::string>) {
-            try {
-                long double converted = 0;
-                std::istringstream iss(value);
-                if (!(iss >> converted)) {
-                    return;
-                }
-                iss >> std::ws;
-                if (!iss.eof()) {
-                    return;
-                }
-                *this = converted;
-            }
-            catch (const std::exception&) {}
-            catch (...) {}
+    if (const auto *value = std::get_if<std::string>(this)) {
+        std::istringstream input(*value);
+        input.exceptions(std::ios::badbit);
+        long double converted = 0;
+        if (input >> converted) {
+            input >> std::ws;
+            if (input.eof()) *this = converted;
         }
-    }, *this);
+    }
 
     return *this;
 }
@@ -900,7 +821,7 @@ bool LazyOrm::DbVariant::isScientific(const std::string &value) const
     return (value.find('e') != std::string::npos) || (value.find('E') != std::string::npos);
 }
 
-bool LazyOrm::DbVariant::isScientific(const double &value) const {
+bool LazyOrm::DbVariant::isScientific(const long double &value) const {
     if(value == 0.0){
         return false;
     }
@@ -969,6 +890,11 @@ bool LazyOrm::DbVariant::operator==(std::monostate mono)
 bool LazyOrm::DbVariant::operator==(std::string str)
 {
     return toString()==str;
+}
+
+bool LazyOrm::DbVariant::operator==(const char *text)
+{
+    return text && toString() == text;
 }
 
 bool LazyOrm::DbVariant::operator==(unsigned long long ull)
